@@ -63,6 +63,7 @@ const TYPES = [
   { k: 'unsc', label: 'Security Council', hint: 'resolutions about the country, and vetoes' },
   { k: 'attention', label: 'Surges in news attention', hint: 'far more coverage than usual' },
   { k: 'sg', label: 'Secretary-General race', hint: 'straw polls, nominations, withdrawals' },
+  { k: 'special', label: 'LDCs, LLDCs and SIDS', hint: 'news and statements about the groups themselves, whatever countries you follow' },
 ]
 const { countries } = useCountries()
 const countryList = computed(() => ((countries.value as any[]) || []).filter((c: any) => c.iso3).sort((a: any, b: any) => a.name.localeCompare(b.name)))

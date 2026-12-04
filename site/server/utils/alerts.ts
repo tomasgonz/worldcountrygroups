@@ -3,14 +3,14 @@ import { join } from 'path'
 import { getUsers, getUserById } from './users'
 import { getRegistry } from './wcg'
 import { readDataFile } from './data-file'
-import { archiveSince, newsAnalysis } from './news-analysis'
+import { archiveSince, archiveSinceGroups, newsAnalysis, SPECIAL_GROUPS } from './news-analysis'
 import { addNotifications } from './notifications'
 import { sendEmail, SITE_URL } from './email'
 
 /**
  * Alerts on what a user follows: elections announced or moved, official statements,
  * Security Council decisions and vetoes, a surge in news attention, the Secretary-General
- * race (new straw polls, nominations, withdrawals) and keywords. Checked every hour;
+ * race (new straw polls, nominations, withdrawals), news about LDCs, LLDCs and SIDS as groups, and keywords. Checked every hour;
  * shown in the site's notifications and, if chosen, emailed at once or as a daily summary.
  */
 const DATA_DIR = process.env.WCG_SITE_DATA || join(process.env.HOME || '/home/exedev', 'worldcountrygroups/site/server/data')
@@ -19,7 +19,7 @@ const FILE = join(DATA_DIR, 'alerts.json')
 export interface AlertSettings {
   enabled: boolean
   countries: string[]            // ISO3; empty = use the countries the user follows (bookmarks)
-  types: { elections: boolean; statements: boolean; unsc: boolean; attention: boolean; sg: boolean }
+  types: { elections: boolean; statements: boolean; unsc: boolean; attention: boolean; sg: boolean; special: boolean }
   keywords: string[]
   email: 'instant' | 'daily' | 'off'
   dailyHour: number              // UTC
@@ -28,7 +28,7 @@ interface AlertState { lastCheck?: string; elections?: Record<string, string>; s
 interface AlertItem { kind: string; title: string; body?: string; url?: string }
 interface Store { settings: Record<string, AlertSettings>; state: Record<string, AlertState> }
 
-const DEFAULT_SETTINGS: AlertSettings = { enabled: false, countries: [], types: { elections: true, statements: true, unsc: true, attention: true, sg: true }, keywords: [], email: 'daily', dailyHour: 7 }
+const DEFAULT_SETTINGS: AlertSettings = { enabled: false, countries: [], types: { elections: true, statements: true, unsc: true, attention: true, sg: true, special: false }, keywords: [], email: 'daily', dailyHour: 7 }
 
 function load(): Store {
   try {
@@ -158,6 +158,25 @@ function collect(userId: string, cfg: AlertSettings & { followed: string[] }, st
     }
     st.sgPolls = polls.length
     st.sgNominees = nominees
+  }
+
+  // LDCs, LLDCs and SIDS: items about the group as such (a member country in the news is not enough for an alert)
+  if (cfg.types.special && !first) {
+    const rows = archiveSinceGroups(since)
+    for (const g of SPECIAL_GROUPS) {
+      const seen = new Set<string>()
+      const mine = rows.filter(r => r.groupsNamed.includes(g.id)).filter((r) => {
+        const k = String(r.title || '').toLowerCase().slice(0, 60)
+        return seen.has(k) ? false : (seen.add(k), true)
+      })
+      if (!mine.length) continue
+      const official = mine.filter(r => r.kind === 'statement').length
+      out.push({
+        kind: 'special', title: `${g.label}s: ${mine.length} new ${mine.length === 1 ? 'item' : 'items'} about the ${g.name.toLowerCase()}${official ? ` (${official} official)` : ''}`,
+        body: [...mine].sort((a, b) => Number(b.kind === 'statement') - Number(a.kind === 'statement')).slice(0, 4).map(r => `• ${r.title} (${r.outlet})`).join('\n'),
+        url: mine.length === 1 ? mine[0].url : `/news?group=${g.id}&named=1`,
+      })
+    }
   }
 
   if (cfg.keywords.length && !first) {

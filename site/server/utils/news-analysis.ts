@@ -584,6 +584,18 @@ export function archiveSince(sinceIso: string, o: { iso3s?: string[]; kind?: 'ne
   return db.prepare(`${sel} FROM ${from} WHERE ${where.join(' AND ')} ORDER BY i.published_at DESC LIMIT ?`).all(...params, Math.min(500, o.limit || 200)) as any[]
 }
 
+/** Items archived after a moment that are about LDCs, LLDCs or SIDS as groups (for alerts), each with its groups. */
+export function archiveSinceGroups(sinceIso: string, limit = 300) {
+  const db = archiveDb()
+  if (!db) return []
+  const words = ['OHRLLS', 'special situations', ...SPECIAL_GROUPS.flatMap(g => ARCHIVE_WORDS[g.id])]
+  const rows = db.prepare(`SELECT i.* FROM items i WHERE i.archived_at > ? AND i.day >= ?
+                           AND (${words.map(() => "(i.title || ' ' || coalesce(i.summary, '')) LIKE ?").join(' OR ')})
+                           ORDER BY i.published_at DESC LIMIT ?`)
+    .all(sinceIso, new Date(Date.now() - 10 * 86400_000).toISOString().slice(0, 10), ...words.map(w => `%${w}%`), limit) as any[]
+  return rows.map(r => ({ ...r, ...specialGroups(`${r.title} ${r.summary || ''}`, parseCountries(r.countries)) })).filter(r => r.groupsNamed.length)
+}
+
 /** News about a set of countries over the last days: per-country counts (with the period before), topics and latest items. */
 export function archiveForCountries(isos: string[], days = 7, limit = 12) {
   const db = archiveDb()

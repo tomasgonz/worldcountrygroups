@@ -8,6 +8,7 @@ import { getCachedAnalysis, setCachedAnalysis } from '~/server/utils/ai-cache'
 import { getRecentNews } from '~/server/utils/news-feed'
 import { getRecentStatements, getTopicDistribution, getP5Activity } from '~/server/utils/statements-feed'
 import { getRegistry } from '~/server/utils/wcg'
+import { specialGroups } from '~/server/utils/news-analysis'
 import { readDataFile } from '~/server/utils/data-file'
 import { getJournalDays, getElections } from '~/server/utils/upcoming'
 import { getNYTodayKey, getNYWeekRange, isInNYToday, isInNYWindow, formatNYDateLong } from '~/server/utils/un-day'
@@ -217,15 +218,18 @@ function gatherEvidence(now: Date) {
   // official UN sources get the prompt's top citation slots before tier-3/4
   // commentary. Without this, high-volume sources with fake "now" timestamps
   // (China MFA scrape) crowd out the UN HQ pool (PGA, OHCHR, ICJ, DPPA, OCHA).
+  // Items about LDCs, LLDCs or SIDS as groups go first of all: there are few of them and
+  // they are otherwise pushed out of the citation slots by the volume of everything else.
+  const tag = <T extends Record<string, any>>(x: T): T => ({ ...x, ...specialGroups(`${x.title || ''} ${x.description || x.excerpt || ''}`, x.countries || []) })
   const byTierThenDate = (a: any, b: any) => {
-    const ta = a.sourceTier ?? 5
-    const tb = b.sourceTier ?? 5
+    const ta = a.groupsNamed?.length ? 0 : a.sourceTier ?? 5
+    const tb = b.groupsNamed?.length ? 0 : b.sourceTier ?? 5
     if (ta !== tb) return ta - tb
     return (b.publishedAt || '').localeCompare(a.publishedAt || '')
   }
 
-  const todayNews = allNews.filter(a => isInNYToday(a.publishedAt, now)).sort(byTierThenDate)
-  const todayStatements = allStatements.filter(s => isInNYToday(s.publishedAt, now)).sort(byTierThenDate)
+  const todayNews = allNews.filter(a => isInNYToday(a.publishedAt, now)).map(tag).sort(byTierThenDate)
+  const todayStatements = allStatements.filter(s => isInNYToday(s.publishedAt, now)).map(tag).sort(byTierThenDate)
   const weekNews = allNews.filter(a => isInNYWindow(a.publishedAt, 168, now))
   const weekStatements = allStatements.filter(s => isInNYWindow(s.publishedAt, 168, now))
 

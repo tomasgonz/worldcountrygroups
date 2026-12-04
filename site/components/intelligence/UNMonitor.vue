@@ -188,6 +188,9 @@
           <div class="flex items-center gap-2 mb-1">
             <span class="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-sky-100 text-sky-700">{{ article.source }}</span>
             <span class="text-[10px] text-primary-400">{{ article.timeAgo }}</span>
+            <span v-for="g in article.groups || []" :key="g" class="text-[10px] font-medium px-1.5 py-0.5 rounded-full"
+              :class="(article.groupsNamed || []).includes(g) ? 'bg-accent-600 text-white' : 'ring-1 ring-accent-300 text-accent-700'"
+              :title="(article.groupsNamed || []).includes(g) ? 'About the group itself' : 'Involves a member country'">{{ ({ ldc: 'LDC', lldc: 'LLDC', sids: 'SIDS' } as any)[g] || g }}</span>
           </div>
           <p class="text-sm font-medium text-primary-900 leading-snug">{{ article.title }}</p>
           <p v-if="article.description" class="text-xs text-primary-500 mt-1 line-clamp-2">{{ article.description }}</p>
@@ -280,6 +283,9 @@
           <div class="flex items-center gap-2 mb-1">
             <span class="text-xs font-medium px-2 py-0.5 rounded-full" :class="stmtTypeBadge(stmt.type)">{{ stmt.type?.replace(/-/g, ' ') }}</span>
             <span class="text-xs text-primary-400">{{ timeAgo(stmt.publishedAt) }}</span>
+            <span v-for="g in stmt.groups || []" :key="g" class="text-[10px] font-medium px-1.5 py-0.5 rounded-full"
+              :class="(stmt.groupsNamed || []).includes(g) ? 'bg-accent-600 text-white' : 'ring-1 ring-accent-300 text-accent-700'"
+              :title="(stmt.groupsNamed || []).includes(g) ? 'About the group itself' : 'Involves a member country'">{{ ({ ldc: 'LDC', lldc: 'LLDC', sids: 'SIDS' } as any)[g] || g }}</span>
             <span class="text-xs text-primary-400 ml-auto">{{ stmt.source }}</span>
           </div>
           <p class="text-sm font-medium text-primary-900 leading-snug">{{ stmt.title }}</p>

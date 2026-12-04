@@ -239,6 +239,9 @@ TIER_TYPE_MAP.update({
     "gnews-caricom":          {"tier": 5, "type": "aggregator"},
     "gnews-pacific-forum":    {"tier": 5, "type": "aggregator"},
     "gnews-sids":             {"tier": 5, "type": "aggregator"},
+    "gnews-ldcs":             {"tier": 5, "type": "aggregator"},
+    "gnews-lldcs":            {"tier": 5, "type": "aggregator"},
+    "gnews-ohrlls":           {"tier": 5, "type": "aggregator"},
     "gnews-un-sg":            {"tier": 5, "type": "aggregator"},
     "gnews-un-pga":           {"tier": 5, "type": "aggregator"},
     "reliefweb":              {"tier": 1, "type": "official"},
@@ -923,12 +926,34 @@ def fetch_news_sitemap(sitemap_index_url, source_id, patterns, limit=30):
     return articles
 
 
+# Searches every installation should have: added to news-config.json when its id is not there yet
+# (the file is rewritten at every fetch, so they are added here and not by hand; switch one off in Admin).
+def _gnews(q, days=14):
+    return f"https://news.google.com/rss/search?q={urllib.parse.quote_plus(q)}+when:{days}d&hl=en-US&gl=US&ceid=US:en"
+
+
+REQUIRED_SOURCES = [
+    {"id": "gnews-ldcs", "name": "Least developed countries (via Google News)", "url": _gnews('"least developed countries"')},
+    {"id": "gnews-lldcs", "name": "Landlocked developing countries (via Google News)", "url": _gnews('"landlocked developing countries"')},
+    {"id": "gnews-ohrlls", "name": "OHRLLS (via Google News)", "url": _gnews('OHRLLS OR "Doha Programme of Action" OR "Awaza Programme of Action" OR "Antigua and Barbuda Agenda"', 30)},
+]
+
+
+def ensure_required_sources(config):
+    have = {s.get("id") for s in config.get("sources", [])}
+    for src in REQUIRED_SOURCES:
+        if src["id"] not in have:
+            config.setdefault("sources", []).append({**src, "type": "rss", "enabled": True, "category": "lldc-sids",
+                                                     "lastFetch": None, "lastError": None, "articleCount": 0})
+    return config
+
+
 def load_news_config():
     """Load news source configuration from JSON file."""
     if os.path.exists(CONFIG_FILE):
         try:
             with open(CONFIG_FILE, "r") as f:
-                return json.load(f)
+                return ensure_required_sources(json.load(f))
         except Exception as e:
             print(f"Warning: could not read news-config.json: {e}", file=sys.stderr)
     return None

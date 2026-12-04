@@ -16,6 +16,7 @@ import {
   getSpeechesMeta,
 } from '~/server/utils/speeches'
 import { getRecentNews } from '~/server/utils/news-feed'
+import { specialGroups } from '~/server/utils/news-analysis'
 import { getRegistry } from '~/server/utils/wcg'
 
 const DATA_DIR = join(process.cwd(), 'server', 'data')
@@ -199,14 +200,20 @@ export default defineEventHandler(() => {
       'UNRWA', 'UNESCO', 'humanitarian aid', 'ceasefire', 'sanctions']
     const UN_SOURCES = ['un-news', 'passblue']
 
-    const allNews = getRecentNews(200)
-    const unNews = allNews.filter(a => {
-      if (UN_SOURCES.includes(a.source)) return true
+    // LDCs, LLDCs and SIDS are UN categories: an item about one of them as a group is UN news
+    // whatever its words, and is kept even when it is older than the fifteen newest.
+    const allNews = getRecentNews(400).map(a => ({ ...a, ...specialGroups(`${a.title} ${a.description || ''}`, a.countries || []) }))
+    const unAll = allNews.filter(a => {
+      if (UN_SOURCES.includes(a.source) || a.groupsNamed.length) return true
       const text = (a.title + ' ' + (a.description || '')).toLowerCase()
       return UN_KEYWORDS.some(kw => text.includes(kw.toLowerCase()))
     })
+    const newest = unAll.slice(0, 15)
+    const seenTitles = new Set(newest.map(a => a.title.toLowerCase().slice(0, 60)))
+    const aboutGroups = unAll.slice(15).filter(a => a.groupsNamed.length && !seenTitles.has(a.title.toLowerCase().slice(0, 60)) && seenTitles.add(a.title.toLowerCase().slice(0, 60))).slice(0, 5)
+    const unNews = [...newest, ...aboutGroups]
 
-    news = unNews.slice(0, 15).map(a => ({
+    news = unNews.map(a => ({
       id: a.id,
       title: a.title,
       description: a.description?.slice(0, 200) || '',
@@ -216,6 +223,7 @@ export default defineEventHandler(() => {
       timeAgo: timeAgoLabel(a.publishedAt),
       countries: a.countries?.slice(0, 4) || [],
       topics: a.topics || [],
+      groups: a.groups, groupsNamed: a.groupsNamed,
     }))
   } catch {}
 
@@ -224,7 +232,7 @@ export default defineEventHandler(() => {
   // ==========================================
   let statements: any = {}
   try {
-    const recent = getRecentStatements(30)
+    const recent = getRecentStatements(30).map(s => ({ ...s, ...specialGroups(`${s.title} ${(s as any).excerpt || ''}`, s.countries || []) }))
     const bySource = getStatementsBySource()
     const byTopic = getTopicDistribution()
     const byType = getStatementTypeBreakdown()

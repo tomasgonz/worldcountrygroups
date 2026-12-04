@@ -171,6 +171,9 @@
                     <span>{{ sourceName(item.source) }}</span>
                     <span v-if="item.sourceOwnership" class="text-amber-700">{{ item.sourceOwnership }}</span>
                     <span v-if="item.countries?.length">{{ item.countries.slice(0, 4).map(flagFor).join(' ') }}</span>
+                    <NuxtLink v-for="g in item.groups || []" :key="g" :to="`/news?group=${g}`" class="px-1.5 rounded-full font-medium"
+                      :class="(item.groupsNamed || []).includes(g) ? 'bg-accent-600 text-white' : 'ring-1 ring-accent-300 text-accent-700'"
+                      :title="(item.groupsNamed || []).includes(g) ? 'About the group itself' : 'Involves a member country'">{{ GROUP_LABEL[g] || g }}</NuxtLink>
                   </div>
                 </div>
               </li>
@@ -541,14 +544,22 @@ const md = (s: string) => (s ? (marked.parse(renderCitations(highlight(promoteLa
 const inline = (s: string) => (s ? (marked.parseInline(renderCitations(s)) as string) : '')
 
 // ---------- sources ----------
-const sourceTab = ref<'news' | 'statements'>('statements')
+const sourceTab = ref<'news' | 'statements' | 'special'>('statements')
+const GROUP_LABEL: Record<string, string> = { ldc: 'LDC', lldc: 'LLDC', sids: 'SIDS' }
 const sourceLimit = ref(12)
 watch(sourceTab, () => { sourceLimit.value = 12 })
 const sourceTabs = computed(() => [
   { key: 'statements' as const, label: 'Official statements', count: data.value?.evidence?.todayStatements?.length || 0 },
   { key: 'news' as const, label: 'News', count: data.value?.evidence?.todayNews?.length || 0 },
+  { key: 'special' as const, label: 'LDCs, LLDCs, SIDS', count: specialToday.value.length },
 ])
-const sourceAll = computed<any[]>(() => (sourceTab.value === 'news' ? data.value?.evidence?.todayNews : data.value?.evidence?.todayStatements) || [])
+// today's items that involve LDCs, LLDCs or SIDS: the ones about the groups themselves first, then official statements
+const specialToday = computed<any[]>(() => {
+  const e = data.value?.evidence
+  const rank = (x: any) => (x.groupsNamed?.length ? 0 : 2) + (x.type || x.speaker ? 0 : 1)
+  return [...(e?.todayStatements || []), ...(e?.todayNews || [])].filter((x: any) => x.groups?.length).sort((a: any, b: any) => rank(a) - rank(b) || (b.publishedAt || '').localeCompare(a.publishedAt || ''))
+})
+const sourceAll = computed<any[]>(() => (sourceTab.value === 'special' ? specialToday.value : sourceTab.value === 'news' ? data.value?.evidence?.todayNews : data.value?.evidence?.todayStatements) || [])
 const sourceItems = computed(() => sourceAll.value.slice(0, sourceLimit.value))
 const sourceName = (id: string) => (id || '').replace(/-/g, ' ').replace(/\b(un|mfa|ohchr|ocha|icj|icc|pga|dppa|wto|asean)\b/gi, m => m.toUpperCase()).replace(/^\w/, c => c.toUpperCase())
 

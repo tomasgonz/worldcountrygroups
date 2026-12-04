@@ -904,6 +904,7 @@ export function buildTodayBriefingPrompt(data: {
       ctx += `[${id}] [${n.source}] ${n.title}`
       if (n.countries?.length) ctx += ` [${n.countries.join(', ')}]`
       if (n.topics?.length) ctx += ` {${n.topics.join(', ')}}`
+      if (n.groupsNamed?.length) ctx += ` <about ${n.groupsNamed.join('/').toUpperCase()} as a group>`
       ctx += '\n'
       if (n.description) ctx += `  > ${n.description.slice(0, 200)}\n`
     })
@@ -920,11 +921,25 @@ export function buildTodayBriefingPrompt(data: {
       if (s.speaker) ctx += ` — ${s.speaker}`
       if (s.type) ctx += ` (${s.type})`
       if (s.countries?.length) ctx += ` [${s.countries.join(', ')}]`
+      if (s.groupsNamed?.length) ctx += ` <about ${s.groupsNamed.join('/').toUpperCase()} as a group>`
       ctx += '\n'
       if (s.excerpt) ctx += `  > ${s.excerpt.slice(0, 220)}\n`
     })
     ctx += '\n'
   }
+
+  // LDCs, LLDCs and SIDS: what today's items say about them as groups, and how much involves their members
+  const special = [
+    ...data.todayNews.slice(0, 40).map((n, i) => ({ id: `n${i + 1}`, x: n })),
+    ...data.todayStatements.slice(0, 25).map((s, i) => ({ id: `s${i + 1}`, x: s })),
+  ]
+  const aboutGroups = special.filter(e => e.x.groupsNamed?.length)
+  const involving = (g: string) => [...data.todayNews, ...data.todayStatements].filter(x => x.groups?.includes(g)).length
+  ctx += `## LDCs, LLDCs AND SIDS TODAY (least developed, landlocked developing and small island developing countries)\n`
+  ctx += `Items involving a member country: LDCs ${involving('ldc')}, LLDCs ${involving('lldc')}, SIDS ${involving('sids')}.\n`
+  ctx += aboutGroups.length
+    ? `Items about the groups themselves: ${aboutGroups.map(e => `[${e.id}]`).join(' ')}. Whatever else is in the news, say in the brief what these report for the groups, citing them.\n\n`
+    : `No item today is about the groups themselves; do not invent one.\n\n`
 
   ctx += `## TOP COUNTRIES IN COVERAGE\n`
   ctx += `Today: ${data.topCountriesToday.slice(0, 10).map(c => `${c.iso3}(${c.count})`).join(', ') || '—'}\n`
