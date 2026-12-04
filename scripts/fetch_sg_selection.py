@@ -776,6 +776,33 @@ NOT_NOMINATED = re.compile(r"\b(not|no|may|might|could|would|consider\w*|mulls?|
 NOT_WITHDREW = re.compile(r"\b(not|never|no plans|refus\w*|den(?:y|ies|ied)|urg\w*|calls? (?:on|for)|demand\w*|should|must|may|might|could|"
                           r"would|consider\w*|rumou?r\w*|mulls?|weighs?|pressure\w*|asked to|if)\b|n't\b|\?", re.I)
 
+# where a headline turns to something else ("Espinosa quits as Nusseibeh gains ground")
+CLAUSE = re.compile(r"\s+(?:as|while|amid|after|before|but|tras|mientras)\s+|\s*[;|]\s*|\s+[-\u2013\u2014]\s+", re.I)
+WITHDRAWN_THING = re.compile(r"\b(?:nominat\w*|candidac\w*|candidatur\w*|candidate|bid)\b[^,:]*?\b(?:of|for|de)\s+(?:[\w'.\u2019-]+\s+){0,3}$", re.I)
+
+
+def headline_withdrawal_of(title, cid, cand_pats):
+    """Whether a headline says THIS candidate left the race: the name is the nearest candidate before the word in the
+    same clause ("Sall quits race"), or what is withdrawn is theirs ("withdraws nomination of Espinosa"). A headline
+    that only names them beside someone else's exit, or beside another withdrawal altogether ("UAE withdraws from
+    'Quad group' as Nusseibeh UN bid hits crunch time"), does not count."""
+    for clause in CLAUSE.split(fold(title)):
+        if NOT_WITHDREW.search(clause):
+            continue
+        names = sorted((m.start(), m.end(), k) for k, ps in cand_pats.items() for p in ps for m in p.finditer(clause))
+        if not any(k == cid for _, _, k in names):
+            continue
+        for v in WITHDREW.finditer(clause):
+            before = [n for n in names if n[1] <= v.start()]
+            if before:
+                if before[-1][2] == cid:
+                    return True
+                continue
+            after = [n for n in names if n[0] >= v.end()]
+            if after and after[0][2] == cid and WITHDRAWN_THING.search(clause[v.end():after[0][0]]):
+                return True
+    return False
+
 
 def is_race_item(text):
     if not SG_CTX.search(text) or not RACE.search(text):
@@ -1714,7 +1741,8 @@ def main():
                 c["withdrawal_announced_url"] = pc.get("withdrawal_announced_url")
             continue
         heads = sorted((n for n in out_news if c["id"] in n["in_headline"] and n["date"][:10] >= (c["nomination_date"] or "")
-                        and WITHDREW.search(n["title"]) and not NOT_WITHDREW.search(n["title"])), key=lambda n: n["date"])
+                        and WITHDREW.search(n["title"]) and not NOT_WITHDREW.search(n["title"])
+                        and headline_withdrawal_of(n["title"], c["id"], cand_pats)), key=lambda n: n["date"])
         if not reported and len({n["outlet"] or n["url"] for n in heads}) < 3:
             continue
         days = sorted([d for d, _, _ in reported if d] + [n["date"][:10] for n in heads])
