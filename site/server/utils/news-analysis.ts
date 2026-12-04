@@ -23,6 +23,8 @@ export interface NewsItem {
   publishedAt: string
   countries: string[]
   topics: string[]
+  groups: SpecialGroup[]        // LDCs, LLDCs, SIDS the item involves: a member country is in it, or the group itself is named
+  groupsNamed: SpecialGroup[]   // of those, the ones the item is about as a group (named, or their programme of action, OHRLLS …)
 }
 
 export interface Story {
@@ -35,6 +37,8 @@ export interface Story {
   stateMediaItems: number
   countries: string[]
   topics: string[]
+  groups: SpecialGroup[]
+  groupsNamed: SpecialGroup[]
   firstSeen: string
   latest: string
   hourly: number[]      // items per 6-hour bucket over the story window, oldest first
@@ -75,6 +79,63 @@ export const topicLabel = (id: string) => topicRules().find(t => t.id === id)?.l
 
 function classify(text: string): string[] {
   return topicRules().filter(t => t.re.test(text)).map(t => t.id).slice(0, 4)
+}
+
+// ---------- LDCs, LLDCs and SIDS ----------
+export type SpecialGroup = 'ldc' | 'lldc' | 'sids'
+export const SPECIAL_GROUPS: { id: SpecialGroup; gid: string; label: string; name: string }[] = [
+  { id: 'ldc', gid: 'ldcs', label: 'LDC', name: 'Least developed countries' },
+  { id: 'lldc', gid: 'lldcs', label: 'LLDC', name: 'Landlocked developing countries' },
+  { id: 'sids', gid: 'sids', label: 'SIDS', name: 'Small island developing States' },
+]
+// The group itself as the subject: its name (English, French, Spanish), its programme of action, its bodies.
+// `re` ignores case; `cs` is for acronyms that are ordinary letters in lower case.
+const GROUP_NAMED: Record<SpecialGroup, { re: RegExp; cs: RegExp; not?: RegExp }> = {
+  ldc: {
+    re: /\bleast[- ]developed (?:countr(?:y|ies)|nations?|states?|economies)\b|\b(?:doha|istanbul) programme of action\b|\bldc (?:graduation|status|category|group|fund|ministerial)\b|\bgraduat\w+ from (?:the )?(?:ldc|least[- ]developed)\b|\benhanced integrated framework\b|\btechnology bank for (?:the )?least\b|\bpays les moins avanc[eé]s\b|\bpa[ií]ses menos adelantados\b/i,
+    cs: /\bLDCs?\b|\bLDC[- ]?5\b|\bPMA\b(?=.*\b(?:pays|pa[ií]ses)\b)/,
+  },
+  lldc: {
+    re: /\bland-?locked (?:developing |least[- ]developed )?(?:countr(?:y|ies)|nations?|states?|econom(?:y|ies))\b|\b(?:awaza|vienna|almaty) programme of action\b|\bpays (?:en d[eé]veloppement )?sans littoral\b|\bpa[ií]ses (?:en desarrollo )?sin litoral\b/i,
+    cs: /\bLLDCs?\b|\bLLDC[- ]?3\b/,
+  },
+  sids: {
+    re: /\bsmall[- ]island (?:developing )?(?:states?|nations?|countr(?:y|ies)|econom(?:y|ies))\b|\balliance of small island states\b|\bantigua and barbuda agenda\b|\bsamoa pathway\b|\bmultidimensional vulnerability index\b|\bpetits [eé]tats insulaires\b|\bpeque[nñ]os estados insulares\b/i,
+    cs: /\bSIDS4?\b|\bAOSIS\b|\bABAS\b/,
+    not: /sudden infant|infant death|cot death|\bbab(?:y|ies)\b|\bnewborns?\b|safe sleep/i,   // the other SIDS
+  },
+}
+// All three at once: the UN office for them, and the phrase the UN uses for the three together
+const ALL_NAMED = /\bOHRLLS\b|\bUN-OHRLLS\b|high representative for the least developed|\bcountries in special situations\b|\bLDCs?, ?LLDCs? and SIDS\b/i
+
+let _members: { reg: any; sets: Record<SpecialGroup, Set<string>> } | null = null
+export function specialMembers(): Record<SpecialGroup, Set<string>> {
+  const reg = getRegistry()
+  if (_members?.reg === reg && _members.sets.ldc.size) return _members.sets
+  const sets = Object.fromEntries(SPECIAL_GROUPS.map(g => [g.id, new Set((reg.getCountries(g.gid) || []).map((c: any) => c.iso3).filter(Boolean))])) as Record<SpecialGroup, Set<string>>
+  _members = { reg, sets }
+  return sets
+}
+
+/** Which of the three groups an item involves, and which of them it is about as a group. */
+export function specialGroups(text: string, countries: string[]): { groups: SpecialGroup[]; groupsNamed: SpecialGroup[] } {
+  const members = specialMembers()
+  const all = ALL_NAMED.test(text)
+  const groups: SpecialGroup[] = []
+  const groupsNamed: SpecialGroup[] = []
+  for (const g of SPECIAL_GROUPS) {
+    const r = GROUP_NAMED[g.id]
+    const named = all || r.re.test(text) || (r.cs.test(text) && !(r.not && r.not.test(text)))
+    if (named) groupsNamed.push(g.id)
+    if (named || countries.some(c => members[g.id].has(c))) groups.push(g.id)
+  }
+  return { groups, groupsNamed }
+}
+
+const inGroup = (i: { groups: SpecialGroup[]; groupsNamed: SpecialGroup[] }, group?: string, named?: boolean) => {
+  if (!group) return true
+  const list = named ? i.groupsNamed : i.groups
+  return group === 'special' ? list.length > 0 : list.includes(group as SpecialGroup)
 }
 
 // Outlets whose ownership matters to readers (by publication name as Google News reports it)
@@ -123,11 +184,12 @@ export function loadItems(): NewsItem[] {
     const outlet = cleanText(x.outlet || '') || (searchSource ? meta.name : meta.name)
     const ownership = x.sourceOwnership || OUTLET_OWNERSHIP[outlet.toLowerCase()] || meta.ownership || null
     const topics = classify(`${title} ${summary}`)
+    const countries = asList(x.countries).concat(x.country && !asList(x.countries).includes(x.country) ? [x.country] : [])
     out.push({
       id: x.id || k, title, summary: summary.slice(0, 280), url: x.url, kind, source: x.source, outlet, ownership,
       sourceType: kind === 'statement' ? (x.sourceType || 'official') : (x.sourceType || 'news'),
-      publishedAt: x.publishedAt, countries: asList(x.countries).concat(x.country && !asList(x.countries).includes(x.country) ? [x.country] : []),
-      topics,
+      publishedAt: x.publishedAt, countries,
+      topics, ...specialGroups(`${title} ${summary}`, countries),
     })
   }
   for (const a of readDataFile<any>('news-feed.json')?.articles || []) add(a, 'news')
@@ -208,7 +270,17 @@ function overlap(a: Set<string>, b: Set<string>): number {
 
 const analysisCache = new Map<string, any>()
 
-export interface AnalysisFilters { days?: number; country?: string; topic?: string; region?: string; q?: string; kind?: 'news' | 'statement' | 'all' }
+export interface AnalysisFilters {
+  days?: number; country?: string; topic?: string; region?: string; q?: string; kind?: 'news' | 'statement' | 'all'
+  group?: SpecialGroup | 'special'   // items involving LDCs, LLDCs or SIDS ('special': any of the three)
+  named?: boolean                    // with group: only items about the group itself, not just a member country
+}
+/** The group filter as the API reads it from a query. */
+export function groupFilter(q: Record<string, any>): Pick<AnalysisFilters, 'group' | 'named'> {
+  const g = String(q.group || '').toLowerCase()
+  if (!['ldc', 'lldc', 'sids', 'special'].includes(g)) return {}
+  return { group: g as any, ...(q.named === '1' || q.named === 'true' ? { named: true } : {}) }
+}
 
 function regionMap(): Record<string, string> {
   const stats = readDataFile<any>('country-stats.json') || {}
@@ -223,6 +295,7 @@ function filtered(items: NewsItem[], f: AnalysisFilters, regions: Record<string,
     (!f.country || i.countries.includes(f.country)) &&
     (!f.topic || i.topics.includes(f.topic)) &&
     (!f.region || i.countries.some(c => regions[c] === f.region)) &&
+    inGroup(i, f.group, f.named) &&
     (!f.kind || f.kind === 'all' || i.kind === f.kind) &&
     (!q || `${i.title} ${i.summary} ${i.outlet}`.toLowerCase().includes(q)))
 }
@@ -273,6 +346,9 @@ export function buildStories(items: NewsItem[], hours: number): Story[] {
       const b = buckets - 1 - Math.min(buckets - 1, Math.max(0, Math.floor(ago / 6)))
       hourly[b]++
     }
+    // a group marks the story when an item is about the group itself, or a third of its items involve a member
+    const groupsNamed = SPECIAL_GROUPS.map(g => g.id).filter(g => m.some(x => x.groupsNamed.includes(g)))
+    const groups = SPECIAL_GROUPS.map(g => g.id).filter(g => groupsNamed.includes(g) || m.filter(x => x.groups.includes(g)).length * 3 >= m.length)
     const ageH = (now - new Date(latest).getTime()) / 3600_000
     const score = (outlets.size + 0.5 * m.filter(x => x.kind === 'statement').length) * Math.exp(-ageH / 36)
     return {
@@ -281,6 +357,7 @@ export function buildStories(items: NewsItem[], hours: number): Story[] {
       stateMediaItems: m.filter(x => x.ownership && /state|government/i.test(x.ownership)).length,
       countries: [...countryCount.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0]).slice(0, 6),
       topics: [...topicCount.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0]).slice(0, 3),
+      groups, groupsNamed,
       firstSeen: first, latest, hourly, score,
       coverage: [...m].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt)).slice(0, 25),
     }
@@ -328,7 +405,7 @@ export function newsAnalysis(f: AnalysisFilters) {
   const stories = buildStories(scoped, 72).slice(0, 30)
 
   // countries: from the daily history when nothing is filtered, else from the items in the feed
-  const unfiltered = !f.country && !f.topic && !f.region && !f.q && (!f.kind || f.kind === 'all')
+  const unfiltered = !f.country && !f.topic && !f.region && !f.q && !f.group && (!f.kind || f.kind === 'all')
   const dayList: string[] = []
   for (let i = days - 1; i >= 0; i--) dayList.push(new Date(Date.now() - i * 86400_000).toISOString().slice(0, 10))
   const fromHistory = (field: 'countries' | 'topics') => ({ dayKeys: dayList, series: archiveDaily(field, dayList) || dailySeries(news, days, i => (field === 'countries' ? i.countries : i.topics)).series })
@@ -384,6 +461,21 @@ export function newsAnalysis(f: AnalysisFilters) {
     const st30 = archiveDaily('countries', fd, 'statement')?.get(f.country) || new Array(30).fill(0)
     focus = { iso3: f.country, days: fd, news: news30, statements: st30, collectingSince: arch?.firstDay || null }
   }
+  // LDCs, LLDCs and SIDS: what involves each over the last 7 days (with the other filters, whichever group is chosen)
+  const members = specialMembers()
+  const pool7 = (f.group ? filtered(items, { ...f, group: undefined, named: undefined }, regions) : scoped).filter(i => i.publishedAt >= d7)
+  const special = SPECIAL_GROUPS.map((g) => {
+    const mine = pool7.filter(i => i.groups.includes(g.id))
+    const per = new Map<string, number>()
+    for (const i of mine) for (const c of i.countries) if (members[g.id].has(c)) per.set(c, (per.get(c) || 0) + 1)
+    return {
+      id: g.id, label: g.label, name: g.name, members: [...members[g.id]],
+      items: mine.length, named: mine.filter(i => i.groupsNamed.includes(g.id)).length,
+      statements: mine.filter(i => i.kind === 'statement').length,
+      top: [...per.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([c, n]) => ({ iso3: c, name: name(c), iso2: iso2(c), n })),
+    }
+  })
+  const specialAny = pool7.filter(i => i.groups.length).length
   const metaIsos = new Set<string>([...stories.flatMap(st => [...st.countries, ...st.coverage.flatMap(c => c.countries)]), ...cSeries.keys()])
   const countryMeta = Object.fromEntries([...metaIsos].map(c => [c, { name: name(c), iso2: iso2(c) }]))
   const out = {
@@ -394,6 +486,7 @@ export function newsAnalysis(f: AnalysisFilters) {
     days: dayKeys,
     stories,
     rising, last48, mostCovered, topics, focus,
+    special: { groups: special, any: specialAny, of: pool7.length },
     trends: { ready: trendsReady, historyDays, historyStart: arch?.firstDay || null },
     archive: arch,
     regions: regionList,
@@ -403,6 +496,13 @@ export function newsAnalysis(f: AnalysisFilters) {
   analysisCache.set(key, out)
   if (analysisCache.size > 60) analysisCache.delete(analysisCache.keys().next().value as string)
   return out
+}
+
+// Words that may name a group, for the archive's SQL (LIKE ignores case; the exact reading is specialGroups)
+const ARCHIVE_WORDS: Record<SpecialGroup, string[]> = {
+  ldc: ['least developed', 'least-developed', 'LDC', 'Doha Programme of Action', 'moins avanc', 'menos adelantados'],
+  lldc: ['landlocked', 'land-locked', 'LLDC', 'Awaza Programme', 'sans littoral', 'sin litoral'],
+  sids: ['small island', 'SIDS', 'AOSIS', 'Antigua and Barbuda Agenda', 'insulaires', 'insulares'],
 }
 
 /** The plain stream, newest first, with the same filters. */
@@ -422,17 +522,31 @@ export function newsStream(f: AnalysisFilters, offset = 0, limit = 40) {
     if (f.topic) { from += ' JOIN item_topics t ON t.item_id = i.id'; where.push('t.topic = ?'); params.push(f.topic) }
     if (f.kind && f.kind !== 'all') { where.push('i.kind = ?'); params.push(f.kind) }
     if (f.q) { where.push("(i.title || ' ' || i.summary || ' ' || i.outlet) LIKE ?"); params.push(`%${f.q}%`) }
+    if (f.group) {
+      // a wide net in SQL (a member country, or words that may name the group); each row is then read exactly below
+      const ids = SPECIAL_GROUPS.map(g => g.id).filter(g => f.group === 'special' || f.group === g)
+      const isos = [...new Set(ids.flatMap(g => [...specialMembers()[g]]))]
+      const words = ['OHRLLS', 'special situations', ...ids.flatMap(g => ARCHIVE_WORDS[g])]
+      const text = "(i.title || ' ' || coalesce(i.summary, ''))"
+      const any = words.map(() => `${text} LIKE ?`)
+      if (!f.named && isos.length) any.push(`i.id IN (SELECT item_id FROM item_countries WHERE iso3 IN (${isos.map(() => '?').join(',')}))`)
+      where.push(`(${any.join(' OR ')})`)
+      params.push(...words.map(w => `%${w}%`), ...(f.named ? [] : isos))
+    }
     const older = (db.prepare(`SELECT COUNT(*) AS n FROM ${from} WHERE ${where.join(' AND ')}`).get(...params) as any).n as number
     total += older
     if (page.length < limit && older) {
       const skip = Math.max(0, offset - live.length)
       const rows = db.prepare(`SELECT i.* FROM ${from} WHERE ${where.join(' AND ')} ORDER BY i.published_at DESC LIMIT ? OFFSET ?`)
         .all(...params, limit - page.length, skip) as any[]
-      const extra: NewsItem[] = rows.map(r => ({
-        id: r.id, title: r.title, summary: r.summary || '', url: r.url, kind: r.kind, source: r.source, outlet: r.outlet,
-        ownership: r.ownership, sourceType: r.source_type, publishedAt: r.published_at,
-        countries: JSON.parse(r.countries || '[]'), topics: JSON.parse(r.topics || '[]'),
-      })).filter(i => !f.region || i.countries.some(c => regions[c] === f.region))
+      const extra: NewsItem[] = rows.map((r) => {
+        const countries = parseCountries(r.countries)
+        return {
+          id: r.id, title: r.title, summary: r.summary || '', url: r.url, kind: r.kind, source: r.source, outlet: r.outlet,
+          ownership: r.ownership, sourceType: r.source_type, publishedAt: r.published_at,
+          countries, topics: JSON.parse(r.topics || '[]'), ...specialGroups(`${r.title} ${r.summary || ''}`, countries),
+        }
+      }).filter(i => (!f.region || i.countries.some(c => regions[c] === f.region)) && inGroup(i, f.group, f.named))
       page = [...page, ...extra]
     }
   }

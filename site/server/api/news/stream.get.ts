@@ -1,4 +1,4 @@
-import { newsStream, type AnalysisFilters } from '~/server/utils/news-analysis'
+import { newsStream, groupFilter, type AnalysisFilters } from '~/server/utils/news-analysis'
 
 /** Every item (news and official statements), newest first, with the News page filters. */
 export default defineEventHandler((event) => {
@@ -9,6 +9,7 @@ export default defineEventHandler((event) => {
     region: q.region ? String(q.region).slice(0, 60) : undefined,
     q: q.q ? String(q.q).slice(0, 100) : undefined,
     kind: q.kind === 'news' || q.kind === 'statement' ? q.kind : 'all',
+    ...groupFilter(q),
   }
   return newsStream(f, Math.max(0, Number(q.offset) || 0), Math.min(100, Math.max(1, Number(q.limit) || 40)))
 })

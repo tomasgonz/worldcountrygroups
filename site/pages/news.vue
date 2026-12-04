@@ -28,6 +28,14 @@
           <option value="">All regions</option>
           <option v-for="r in a?.regionNames || []" :key="r" :value="r">{{ r }}</option>
         </select>
+        <select v-model="group" class="sel" aria-label="LDCs, LLDCs and SIDS">
+          <option value="">All country groups</option>
+          <option value="special">LDCs, LLDCs or SIDS</option>
+          <option v-for="g in GROUPS" :key="g.id" :value="g.id">{{ g.plural }}</option>
+        </select>
+        <label v-if="group" class="text-xs text-primary-600 inline-flex items-center gap-1.5" title="Leave out items that only mention a member country">
+          <input v-model="named" type="checkbox" class="rounded border-primary-300"> about the group itself
+        </label>
         <select v-model="country" class="sel max-w-[12rem]" aria-label="Country">
           <option value="">All countries</option>
           <option v-for="c in countryOptions" :key="c.iso3" :value="c.iso3">{{ c.name }}</option>
@@ -59,6 +67,7 @@
                   <span class="chip bg-primary-100 text-primary-700">{{ st.outlets }} outlets · {{ st.items }} items</span>
                   <span v-if="st.officialItems" class="chip bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200">{{ st.officialItems }} official {{ st.officialItems === 1 ? 'statement' : 'statements' }}</span>
                   <span v-if="st.stateMediaItems" class="chip bg-amber-50 text-amber-800 ring-1 ring-amber-200">{{ st.stateMediaItems }} from state media</span>
+                  <button v-for="g in st.groups || []" :key="g" class="chip font-medium" :class="(st.groupsNamed || []).includes(g) ? 'bg-accent-600 text-white' : 'ring-1 ring-accent-300 text-accent-700'" :title="groupWhy(st, g)" @click="group = g">{{ groupLabel(g) }}</button>
                   <button v-for="t in st.topics" :key="t" class="chip ring-1 ring-primary-200 text-primary-600 hover:ring-primary-400" @click="topic = t">{{ topicLabel(t) }}</button>
                   <span class="text-primary-400">· first seen {{ ago(st.firstSeen) }}, latest {{ ago(st.latest) }}</span>
                 </div>
@@ -86,6 +95,7 @@
                       <span class="font-medium text-primary-700">{{ c.outlet }}</span>
                       <span v-if="c.kind === 'statement'" class="chip bg-emerald-50 text-emerald-800">official</span>
                       <span v-if="c.ownership" class="chip bg-amber-50 text-amber-800" :title="`Outlet is ${c.ownership}`">{{ c.ownership }}</span>
+                      <button v-for="g in c.groups || []" :key="g" class="chip font-medium" :class="(c.groupsNamed || []).includes(g) ? 'bg-accent-600 text-white' : 'ring-1 ring-accent-300 text-accent-700'" :title="groupWhy(c, g)" @click="group = g">{{ groupLabel(g) }}</button>
                       <span>· {{ ago(c.publishedAt) }}</span>
                     </div>
                     <a :href="c.url" target="_blank" rel="noopener" class="text-primary-800 hover:text-accent-700 leading-snug">{{ c.title }}</a>
@@ -114,6 +124,7 @@
                     <span>{{ it.outlet }}</span>
                     <span v-if="it.kind === 'statement'" class="chip bg-emerald-50 text-emerald-800">official</span>
                     <span v-if="it.ownership" class="chip bg-amber-50 text-amber-800">{{ it.ownership }}</span>
+                    <button v-for="g in it.groups || []" :key="g" class="chip font-medium !py-0" :class="(it.groupsNamed || []).includes(g) ? 'bg-accent-600 text-white' : 'ring-1 ring-accent-300 text-accent-700'" :title="groupWhy(it, g)" @click="group = g">{{ groupLabel(g) }}</button>
                     <button v-for="c in it.countries.slice(0, 3)" :key="c" class="hover:text-accent-700" @click="country = c">{{ streamMeta[c]?.iso2 ? flag(streamMeta[c].iso2) + ' ' : '' }}{{ streamMeta[c]?.name || c }}</button>
                   </div>
                 </div>
@@ -136,6 +147,27 @@
               :class="days === d ? 'bg-white shadow-sm text-primary-900' : 'text-primary-500'" @click="days = d">{{ d }} days</button>
           </div>
         </div>
+        <!-- LDCs, LLDCs and SIDS -->
+        <section v-if="a?.special" class="card">
+          <h2 class="h2">LDCs, LLDCs and SIDS</h2>
+          <p class="sub">Items in the last 7 days that involve a member country or the group itself: {{ a.special.any.toLocaleString() }} of {{ a.special.of.toLocaleString() }}</p>
+          <ul class="space-y-3">
+            <li v-for="g in a.special.groups" :key="g.id">
+              <div class="flex items-center gap-2 text-sm">
+                <button class="w-14 shrink-0 text-left hover:text-accent-700" :class="group === g.id ? 'font-semibold text-primary-900' : 'text-primary-800'" :title="g.name" @click="pickGroup(g.id, false)">{{ g.label }}s</button>
+                <div class="flex-1 h-2 rounded-full bg-primary-100 overflow-hidden"><div class="h-full rounded-full bg-[#2a78d6]" :style="{ width: (g.items / maxSpecial * 100) + '%' }" /></div>
+                <span class="w-10 text-right text-xs tabular-nums text-primary-600">{{ g.items }}</span>
+              </div>
+              <div class="mt-1 pl-16 text-[11px] text-primary-500 leading-relaxed">
+                <button class="hover:text-accent-700" :class="g.named ? 'text-accent-700 font-medium' : ''" @click="pickGroup(g.id, true)">{{ g.named }} about the group itself</button>
+                <template v-if="g.statements"> · {{ g.statements }} official</template>
+                <template v-if="g.top.length"> · <button v-for="(c, ci) in g.top" :key="c.iso3" class="hover:text-accent-700" @click="country = c.iso3">{{ ci ? ', ' : '' }}{{ c.name }} {{ c.n }}</button></template>
+              </div>
+            </li>
+          </ul>
+          <p class="text-[11px] text-primary-400 mt-3">A filled badge on an item means it is about the group as such (its name, its programme of action, OHRLLS); an outlined one, that a member country is involved.</p>
+        </section>
+
         <!-- Countries -->
         <section class="card">
           <template v-if="a?.trends?.ready && a.rising.length">
@@ -238,6 +270,19 @@ const search = ref(String(q0.q || ''))
 const topic = ref(String(q0.topic || ''))
 const region = ref(String(q0.region || ''))
 const country = ref(String(q0.country || '').toUpperCase())
+const GROUPS = [
+  { id: 'ldc', label: 'LDC', plural: 'LDCs', name: 'least developed countries' },
+  { id: 'lldc', label: 'LLDC', plural: 'LLDCs', name: 'landlocked developing countries' },
+  { id: 'sids', label: 'SIDS', plural: 'SIDS', name: 'small island developing States' },
+]
+const group = ref(['ldc', 'lldc', 'sids', 'special'].includes(String(q0.group)) ? String(q0.group) : '')
+const named = ref(q0.named === '1' && !!group.value)
+watch(group, (g) => { if (!g) named.value = false })
+function pickGroup(g: string, onlyNamed: boolean) {
+  if (group.value === g && named.value === onlyNamed) { group.value = ''; return }
+  group.value = g
+  named.value = onlyNamed
+}
 const kind = ref<'all' | 'news' | 'statement'>((['news', 'statement'].includes(String(q0.kind)) ? q0.kind : 'all') as any)
 const days = ref([14, 30, 90].includes(Number(q0.days)) ? Number(q0.days) : 14)
 const debounced = ref(search.value)
@@ -247,10 +292,11 @@ const params = computed(() => ({
   ...(debounced.value ? { q: debounced.value } : {}), ...(topic.value ? { topic: topic.value } : {}),
   ...(region.value ? { region: region.value } : {}), ...(country.value ? { country: country.value } : {}),
   ...(kind.value !== 'all' ? { kind: kind.value } : {}),
+  ...(group.value ? { group: group.value, ...(named.value ? { named: '1' } : {}) } : {}),
   ...(days.value !== 14 ? { days: days.value } : {}),
 }))
 const anyFilter = computed(() => Object.keys(params.value).length > 0)
-function clearFilters() { search.value = ''; debounced.value = ''; topic.value = ''; region.value = ''; country.value = ''; kind.value = 'all'; days.value = 14 }
+function clearFilters() { search.value = ''; debounced.value = ''; topic.value = ''; region.value = ''; country.value = ''; group.value = ''; named.value = false; kind.value = 'all'; days.value = 14 }
 watch(params, (p) => { router.replace({ query: p }); shownStories.value = 10; openStory.value = '' })
 
 // ---------- data ----------
@@ -285,6 +331,18 @@ const streamGroups = computed(() => {
 
 const { countries } = useCountries()
 const countryOptions = computed(() => ((countries.value as any[]) || []).filter((c: any) => c.iso3).sort((x: any, y: any) => x.name.localeCompare(y.name)))
+
+// ---------- LDCs, LLDCs and SIDS ----------
+const groupLabel = (g: string) => GROUPS.find(x => x.id === g)?.label || g
+const maxSpecial = computed(() => Math.max(1, ...(a.value?.special?.groups || []).map((g: any) => g.items)))
+/** Why an item or story carries a group's badge: the group is its subject, or these member countries are in it. */
+function groupWhy(x: any, g: string) {
+  const info = GROUPS.find(k => k.id === g)
+  if ((x.groupsNamed || []).includes(g)) return `About the ${info?.name} as a group`
+  const members: string[] = a.value?.special?.groups?.find((k: any) => k.id === g)?.members || []
+  const who = (x.countries || []).filter((c: string) => members.includes(c)).map((c: string) => streamMeta.value[c]?.name || meta(c).name)
+  return who.length ? `Involves ${who.slice(0, 6).join(', ')} (${info?.label})` : `Involves a member of the ${info?.name}`
+}
 
 // ---------- side panels ----------
 const maxLast48 = computed(() => Math.max(1, ...(a.value?.last48 || []).map((c: any) => c.recent)))
